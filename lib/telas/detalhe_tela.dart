@@ -1,114 +1,113 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-
-import '../estado/catalogo.dart';
+import 'package:provider/provider.dart';
 import '../modelos/livro.dart';
+import '../viewmodels/estante_view_model.dart';
 import 'formulario_tela.dart';
 
 class DetalheTela extends StatelessWidget {
-  const DetalheTela({
-    super.key,
-    required this.catalogo,
-    required this.livroId,
-  });
+  final Livro livro;
 
-  final Catalogo catalogo;
-  final String livroId;
+  const DetalheTela({super.key, required this.livro});
 
-  Future<void> _editar(BuildContext context, Livro livro) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final salvo = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => FormularioTela(catalogo: catalogo, livro: livro),
+  Future<void> _confirmarExclusao(BuildContext context) async {
+    final vm = context.read<EstanteViewModel>();
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Excluir livro'),
+        content: Text('Deseja remover "${livro.titulo}" da estante?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Excluir'),
+          ),
+        ],
       ),
     );
-    if (salvo == true) {
-      messenger.showSnackBar(const SnackBar(content: Text('Livro atualizado')));
+
+    if (confirmar == true && context.mounted) {
+      final ok = await vm.removerLivro(livro.id);
+      if (ok && context.mounted) {
+        Navigator.of(context).pop();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: catalogo,
-      builder: (context, _) {
-        final livro = catalogo.porId(livroId);
-        if (livro == null) {
-          return Scaffold(
-            appBar: AppBar(),
-            body: const Center(child: Text('Livro não encontrado')),
-          );
-        }
-        final tema = Theme.of(context);
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Detalhes'),
-            actions: [
-              IconButton(
-                tooltip: 'Editar livro',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => _editar(context, livro),
-              ),
-            ],
+    final vm = context.watch<EstanteViewModel>();
+    final temFoto =
+        livro.caminhoImagem != null && livro.caminhoImagem!.isNotEmpty;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(livro.titulo),
+        actions: [
+          IconButton(
+            tooltip: 'Editar',
+            onPressed: vm.processandoAcao
+                ? null
+                : () {
+                    vm.prepararFormulario(livro: livro);
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                        builder: (_) => FormularioTela(livroExistente: livro),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.edit),
           ),
-          body: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(livro.titulo, style: tema.textTheme.headlineSmall),
-                    const SizedBox(height: 4),
-                    Text(livro.autor, style: tema.textTheme.titleMedium),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        Chip(label: Text(livro.genero)),
-                        Chip(label: Text(livro.lido ? 'Lido' : 'Não lido')),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    _Estrelas(nota: livro.nota),
-                    const SizedBox(height: 24),
-                    Text('Anotações', style: tema.textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    Text(
-                      livro.anotacoes.isEmpty
-                          ? 'Nenhuma anotação.'
-                          : livro.anotacoes,
-                      style: tema.textTheme.bodyLarge,
-                    ),
-                  ],
+          IconButton(
+            tooltip: 'Excluir',
+            onPressed:
+                vm.processandoAcao ? null : () => _confirmarExclusao(context),
+            icon: const Icon(Icons.delete),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (temFoto) ...[
+              SizedBox(
+                height: 200,
+                width: double.infinity,
+                child: Image.file(
+                  File(livro.caminhoImagem!),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Text('Imagem indisponível neste dispositivo'),
+                  ),
                 ),
               ),
+              const SizedBox(height: 16),
+            ],
+            Text(
+              livro.titulo,
+              style: Theme.of(context).textTheme.headlineSmall,
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _Estrelas extends StatelessWidget {
-  const _Estrelas({required this.nota});
-
-  final int nota;
-
-  @override
-  Widget build(BuildContext context) {
-    final cor = Theme.of(context).colorScheme.primary;
-    return Semantics(
-      label: 'Nota $nota de 5',
-      excludeSemantics: true,
-      child: Row(
-        children: [
-          for (var i = 1; i <= 5; i++)
-            Icon(i <= nota ? Icons.star : Icons.star_border, color: cor),
-        ],
+            const SizedBox(height: 8),
+            Text('Autor: ${livro.autor}'),
+            const SizedBox(height: 4),
+            Text('Status de leitura: ${livro.statusLeitura}'),
+            const SizedBox(height: 4),
+            Text('Origem: ${livro.origem.name}'),
+            if (vm.mensagemErro != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                vm.mensagemErro!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

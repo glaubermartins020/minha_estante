@@ -1,177 +1,206 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-
-import '../estado/catalogo.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
 import '../modelos/livro.dart';
+import '../viewmodels/estante_view_model.dart';
 
-/// Serve para cadastrar (livro == null) e para editar um livro existente.
 class FormularioTela extends StatefulWidget {
-  const FormularioTela({super.key, required this.catalogo, this.livro});
+  final Livro? livroExistente;
 
-  final Catalogo catalogo;
-  final Livro? livro;
+  const FormularioTela({super.key, this.livroExistente});
 
   @override
   State<FormularioTela> createState() => _FormularioTelaState();
 }
 
 class _FormularioTelaState extends State<FormularioTela> {
-  final _chave = GlobalKey<FormState>();
-  late final TextEditingController _titulo;
-  late final TextEditingController _autor;
-  late final TextEditingController _genero;
-  late final TextEditingController _anotacoes;
-  late int _nota;
-  late bool _lido;
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _tituloController;
+  late final TextEditingController _autorController;
+  late String _statusLeitura;
 
-  bool get _editando => widget.livro != null;
+  static const List<String> _statusOpcoes = [
+    'Quero ler',
+    'Lendo',
+    'Lido',
+  ];
 
   @override
   void initState() {
     super.initState();
-    final l = widget.livro;
-    _titulo = TextEditingController(text: l?.titulo ?? '');
-    _autor = TextEditingController(text: l?.autor ?? '');
-    _genero = TextEditingController(text: l?.genero ?? '');
-    _anotacoes = TextEditingController(text: l?.anotacoes ?? '');
-    _nota = l?.nota ?? 3;
-    _lido = l?.lido ?? false;
+    final livro = widget.livroExistente;
+    _tituloController = TextEditingController(text: livro?.titulo ?? '');
+    _autorController = TextEditingController(text: livro?.autor ?? '');
+    _statusLeitura = _statusOpcoes.contains(livro?.statusLeitura)
+        ? livro!.statusLeitura
+        : 'Quero ler';
   }
 
   @override
   void dispose() {
-    _titulo.dispose();
-    _autor.dispose();
-    _genero.dispose();
-    _anotacoes.dispose();
+    _tituloController.dispose();
+    _autorController.dispose();
     super.dispose();
   }
 
-  String? _obrigatorio(String? valor, String campo, {int minimo = 1}) {
-    final texto = valor?.trim() ?? '';
-    if (texto.isEmpty) return 'Informe $campo';
-    if (texto.length < minimo) {
-      return 'Use pelo menos $minimo caracteres';
+  Future<void> _salvar() async {
+    if (!_formKey.currentState!.validate()) return;
+    final vm = context.read<EstanteViewModel>();
+    final ok = await vm.salvarLivro(
+      livroExistente: widget.livroExistente,
+      titulo: _tituloController.text,
+      autor: _autorController.text,
+      statusLeitura: _statusLeitura,
+    );
+    if (ok && mounted) {
+      Navigator.of(context).pop();
     }
-    return null;
-  }
-
-  void _salvar() {
-    if (!_chave.currentState!.validate()) return;
-
-    final titulo = _titulo.text.trim();
-    final autor = _autor.text.trim();
-    final genero = _genero.text.trim();
-    final anotacoes = _anotacoes.text.trim();
-
-    if (_editando) {
-      widget.catalogo.atualizar(
-        widget.livro!.copyWith(
-          titulo: titulo,
-          autor: autor,
-          genero: genero,
-          nota: _nota,
-          lido: _lido,
-          anotacoes: anotacoes,
-        ),
-      );
-    } else {
-      widget.catalogo.adicionar(
-        titulo: titulo,
-        autor: autor,
-        genero: genero,
-        nota: _nota,
-        lido: _lido,
-        anotacoes: anotacoes,
-      );
-    }
-    Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
+    final vm = context.watch<EstanteViewModel>();
+    final editando = widget.livroExistente != null;
+    final caminhoFoto = vm.caminhoImagemSelecionada;
+
     return Scaffold(
-      appBar: AppBar(title: Text(_editando ? 'Editar livro' : 'Novo livro')),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Form(
-              key: _chave,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(
+        title: Text(editando ? 'Editar livro' : 'Novo livro'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _tituloController,
+                decoration: const InputDecoration(labelText: 'Título'),
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? 'Informe o título do livro'
+                    : null,
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: vm.processandoAcao
+                    ? null
+                    : () => vm.pesquisarSugestoes(_tituloController.text),
+                icon: const Icon(Icons.search),
+                label: const Text('Buscar sugestões online'),
+              ),
+              if (vm.erroApi != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  vm.erroApi!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              if (vm.sugestoesApi.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: Column(
+                    children: vm.sugestoesApi.map((sugestao) {
+                      return ListTile(
+                        dense: true,
+                        title: Text(sugestao.titulo),
+                        subtitle: Text(sugestao.autor),
+                        onTap: () {
+                          _tituloController.text = sugestao.titulo;
+                          _autorController.text = sugestao.autor;
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _autorController,
+                decoration: const InputDecoration(labelText: 'Autor'),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Informe o autor' : null,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _statusLeitura,
+                decoration:
+                    const InputDecoration(labelText: 'Status de leitura'),
+                items: _statusOpcoes
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (valor) {
+                  if (valor != null) {
+                    setState(() => _statusLeitura = valor);
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  TextFormField(
-                    key: const Key('campo-titulo'),
-                    controller: _titulo,
-                    textInputAction: TextInputAction.next,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(labelText: 'Título'),
-                    validator: (v) => _obrigatorio(v, 'o título', minimo: 2),
+                  OutlinedButton.icon(
+                    onPressed: vm.processandoAcao
+                        ? null
+                        : () => vm.selecionarFoto(origem: ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library),
+                    label: const Text('Galeria'),
                   ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    key: const Key('campo-autor'),
-                    controller: _autor,
-                    textInputAction: TextInputAction.next,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(labelText: 'Autor'),
-                    validator: (v) => _obrigatorio(v, 'o autor'),
+                  OutlinedButton.icon(
+                    onPressed: vm.processandoAcao
+                        ? null
+                        : () => vm.selecionarFoto(origem: ImageSource.camera),
+                    icon: const Icon(Icons.camera_alt),
+                    label: const Text('Câmera'),
                   ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    key: const Key('campo-genero'),
-                    controller: _genero,
-                    textInputAction: TextInputAction.next,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(labelText: 'Gênero'),
-                    validator: (v) => _obrigatorio(v, 'o gênero'),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Nota', style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: 8),
-                  SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: [
-                      for (var n = 1; n <= 5; n++)
-                        ButtonSegment<int>(
-                          value: n,
-                          label: Text('$n'),
-                          tooltip: 'Nota $n',
-                        ),
-                    ],
-                    selected: {_nota},
-                    onSelectionChanged: (s) => setState(() => _nota = s.first),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Já li este livro'),
-                    value: _lido,
-                    onChanged: (v) => setState(() => _lido = v),
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    key: const Key('campo-anotacoes'),
-                    controller: _anotacoes,
-                    maxLines: 4,
-                    maxLength: 300,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(
-                      labelText: 'Anotações (opcional)',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    key: const Key('botao-salvar'),
-                    onPressed: _salvar,
-                    child: Text(_editando ? 'Salvar alterações' : 'Salvar'),
+                  TextButton(
+                    onPressed:
+                        vm.processandoAcao ? null : () => vm.salvarSemFoto(),
+                    child: const Text('Salvar sem foto'),
                   ),
                 ],
               ),
-            ),
+              if (caminhoFoto != null && caminhoFoto.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 160,
+                  child: Image.file(
+                    File(caminhoFoto),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Text('Pré-visualização indisponível'),
+                    ),
+                  ),
+                ),
+              ],
+              if (vm.avisoImagem != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  vm.avisoImagem!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (vm.mensagemErro != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  vm.mensagemErro!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: vm.processandoAcao ? null : _salvar,
+                child: vm.processandoAcao
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(editando ? 'Guardar alterações' : 'Guardar livro'),
+              ),
+            ],
           ),
         ),
       ),
